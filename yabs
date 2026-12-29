@@ -12,7 +12,7 @@
 #             performance via fio. The script is designed to not require any dependencies
 #             - either compiled or installed - nor admin privileges to run.
 
-YABS_VERSION="v2026-12-24"
+YABS_VERSION="v2026-12-28"
 
 echo -e '# ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## #'
 echo -e '#              Yet-Another-Bench-Script              #'
@@ -580,6 +580,9 @@ function disk_test {
 	# get array of block sizes to evaluate
 	BLOCK_SIZES=("$@")
 
+	# count successful block size tests since failed tests are kept as placeholders
+	FIO_TEST_COUNT=0
+
 	for BS in "${BLOCK_SIZES[@]}"; do
 		# run rand read/write mixed fio test with block size = $BS
 		echo -en "Running fio random mixed R+W disk test with $BS block size..."
@@ -588,13 +591,15 @@ function disk_test {
 		DISK_IOPS_W=$(echo "$DISK_TEST" | awk -F';' '{print $49}')
 		DISK_TEST_R=$(echo "$DISK_TEST" | awk -F';' '{print $7}')
 		DISK_TEST_W=$(echo "$DISK_TEST" | awk -F';' '{print $48}')
-		# discard incomplete fio output so the dd fallback runs instead of producing invalid JSON
+		# use placeholders for incomplete fio output so successful block sizes can still be reported
 		local FIO_NUM_RE='^[0-9]+([.][0-9]+)?$'
 		if [[ -z $DISK_TEST || ! $DISK_IOPS_R =~ $FIO_NUM_RE || ! $DISK_IOPS_W =~ $FIO_NUM_RE || ! $DISK_TEST_R =~ $FIO_NUM_RE || ! $DISK_TEST_W =~ $FIO_NUM_RE ]]; then
-			DISK_RESULTS=()
-			DISK_RESULTS_RAW=()
-			return 1
+			DISK_RESULTS+=( "--" "--" "--" "--" "--" "--" )
+			DISK_RESULTS_RAW+=( "null" "null" "null" "null" "null" "null" )
+			echo -en "\r\033[0K"
+			continue
 		fi
+		FIO_TEST_COUNT=$(( FIO_TEST_COUNT + 1 ))
 		DISK_IOPS=$(awk -v a="$DISK_IOPS_R" -v b="$DISK_IOPS_W" 'BEGIN { print a + b }')
 		DISK_TEST=$(awk -v a="$DISK_TEST_R" -v b="$DISK_TEST_W" 'BEGIN { print a + b }')
 		DISK_RESULTS_RAW+=( "$DISK_TEST" "$DISK_TEST_R" "$DISK_TEST_W" "$DISK_IOPS" "$DISK_IOPS_R" "$DISK_IOPS_W" )
@@ -794,7 +799,7 @@ fi
 		disk_test "${BLOCK_SIZES[@]}"
 	fi
 
-	if [[ -n "$DD_FALLBACK" || ${#DISK_RESULTS[@]} -eq 0 ]]; then # fio download failed or test was killed or returned an error, run dd test instead
+	if [[ -n "$DD_FALLBACK" || ${FIO_TEST_COUNT:-0} -eq 0 ]]; then # fio download failed or all block size tests failed, run dd test instead
 		if [ -z "$DD_FALLBACK" ]; then # print error notice if ended up here due to fio error
 			echo -e "fio disk speed tests failed. Run manually to determine cause.\nRunning dd test as fallback..."
 		fi
